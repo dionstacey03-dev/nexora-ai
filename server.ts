@@ -19,29 +19,44 @@ app.use(express.json({ limit: '1mb', strict: true }));
 // use a shared store such as Redis or a managed gateway-level limiter.
 const API_RATE_WINDOW_MS = 15 * 60 * 1000;
 const API_RATE_MAX_REQUESTS = 20;
+const API_RATE_MAX_BUCKETS = 5000;
 const apiRequestCounts = new Map<string, { count: number; resetAt: number }>();
 
 app.use('/api', (req: Request, res: Response, next) => {
   const now = Date.now();
   const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
   let entry = apiRequestCounts.get(clientKey);
-  if (!entry || now >= entry.resetAt) {
+
+  if (entry && now >= entry.resetAt) {
+    apiRequestCounts.delete(clientKey);
+    entry = undefined;
+  }
+
+  if (!entry) {
+    if (apiRequestCounts.size >= API_RATE_MAX_BUCKETS) {
+      // Reclaim only expired buckets. Clearing live buckets would let an
+      // attacker rotate addresses to reset everyone else's rate limit.
+      for (const [key, value] of apiRequestCounts) {
+        if (now >= value.resetAt) apiRequestCounts.delete(key);
+      }
+    }
+    if (apiRequestCounts.size >= API_RATE_MAX_BUCKETS) {
+      res.setHeader('RateLimit-Limit', API_RATE_MAX_REQUESTS);
+      res.setHeader('RateLimit-Remaining', '0');
+      res.setHeader('Retry-After', Math.max(1, Math.ceil(API_RATE_WINDOW_MS / 1000)));
+      return res.status(429).json({ error: 'Rate limiter capacity reached. Retry after the current window.' });
+    }
     entry = { count: 0, resetAt: now + API_RATE_WINDOW_MS };
     apiRequestCounts.set(clientKey, entry);
   }
+
   entry.count += 1;
   res.setHeader('RateLimit-Limit', API_RATE_MAX_REQUESTS);
   res.setHeader('RateLimit-Remaining', Math.max(0, API_RATE_MAX_REQUESTS - entry.count));
   res.setHeader('RateLimit-Reset', Math.ceil(entry.resetAt / 1000));
   if (entry.count > API_RATE_MAX_REQUESTS) {
-    res.setHeader('Retry-After', Math.ceil((entry.resetAt - now) / 1000));
+    res.setHeader('Retry-After', Math.max(1, Math.ceil((entry.resetAt - now) / 1000)));
     return res.status(429).json({ error: 'Too many requests. Please try again later.' });
-  }
-  if (apiRequestCounts.size > 1000) {
-    for (const [key, value] of apiRequestCounts) {
-      if (now >= value.resetAt) apiRequestCounts.delete(key);
-    }
-    if (apiRequestCounts.size > 5000) apiRequestCounts.clear();
   }
   next();
 });
