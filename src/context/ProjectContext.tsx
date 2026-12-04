@@ -48,11 +48,11 @@ const DEFAULT_SETTINGS: UserSettings = {
   aiModel: 'gemini-3.8-flash',
   autoSave: true,
   userProfile: {
-    name: 'Alex Rivera',
-    role: 'Principal Software Architect',
-    organization: 'Nexora Systems',
-    bio: 'Building hyper-scalable distributed cloud platforms & intelligent developer tooling.',
-    githubUsername: 'arivera-dev',
+    name: 'Dion Stacey Sellar',
+    role: 'Software Engineering Student',
+    organization: 'NSBM Green University',
+    bio: 'Software engineering student building full-stack applications and practical AI-powered tools.',
+    githubUsername: 'dionstacey03-dev',
   },
 };
 
@@ -62,9 +62,19 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const saved = localStorage.getItem(PROJECTS_STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved);
+        const parsed: unknown = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          const validProjects = parsed.filter((project) =>
+            project &&
+            typeof project === 'object' &&
+            typeof project.id === 'string' &&
+            typeof project.name === 'string' &&
+            Array.isArray(project.coreFeatures) &&
+            Array.isArray(project.advancedFeatures) &&
+            Array.isArray(project.techStack) &&
+            Array.isArray(project.roadmap)
+          );
+          if (validProjects.length > 0) return validProjects;
         }
       }
     } catch (e) {
